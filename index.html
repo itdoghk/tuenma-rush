@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>屯馬線大作戰（全線27站・雙向版）</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #18181b;
+            font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+            overflow: hidden;
+            height: 100dvh;
+            width: 100vw;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        #game-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 480px;
+            height: 100%;
+            max-height: 920px;
+            background: #27272a;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .mtr-brown { background-color: #9A3B26; }
+        .dash-btn {
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+            box-shadow: 0 6px 20px rgba(245, 158, 11, 0.45), inset 0 2px 4px rgba(255,255,255,0.4);
+            transition: transform 0.1s ease, filter 0.1s ease;
+        }
+        .dash-btn:active {
+            transform: scale(0.92);
+        }
+        .dash-btn:disabled {
+            background: #52525b;
+            box-shadow: none;
+            filter: grayscale(1);
+            opacity: 0.7;
+        }
+        @keyframes pulse-border {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+        .animate-blink {
+            animation: pulse-border 0.6s infinite;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <!-- 頂部路線與狀態 HUD -->
+    <div id="hud" class="w-full bg-zinc-900/95 border-b-4 border-[#9A3B26] px-3 py-2 z-20 shrink-0 hidden">
+        <div class="flex items-center justify-between text-[11px] text-zinc-400 mb-1">
+            <span id="origin-label" class="font-bold text-amber-400">烏溪沙</span>
+            <span id="station-count" class="text-white font-bold">1 / 27 站</span>
+            <span id="dest-label" class="font-bold text-emerald-400">屯門</span>
+        </div>
+        <div class="relative w-full h-2.5 bg-zinc-700 rounded-full overflow-hidden mb-1.5">
+            <div id="route-progress" class="h-full bg-[#9A3B26] transition-all duration-500 rounded-full" style="width: 0%"></div>
+        </div>
+        <!-- 耐力條 -->
+        <div class="flex items-center gap-2 text-[11px] mb-1.5">
+            <span class="text-zinc-300 font-bold shrink-0">耐力</span>
+            <div class="flex-1 h-2 bg-zinc-700 rounded-full overflow-hidden">
+                <div id="stamina-bar" class="h-full bg-emerald-400 transition-all duration-100 rounded-full" style="width: 100%"></div>
+            </div>
+            <span id="stamina-text" class="text-white font-bold w-8 text-right">100</span>
+        </div>
+        <!-- 當前車站、方向與開門提示 -->
+        <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-col min-w-0">
+                <div class="flex items-center gap-1.5">
+                    <span class="inline-block w-2.5 h-2.5 rounded-full bg-[#9A3B26] shrink-0"></span>
+                    <span id="current-station" class="text-white font-black text-lg leading-none truncate">烏溪沙</span>
+                    <span id="direction-badge" class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[10px] font-bold shrink-0">屯門方向</span>
+                </div>
+                <span id="status-subtext" class="text-[11px] text-zinc-400 mt-0.5 truncate">準備開門...</span>
+            </div>
+            <div id="door-badge" class="px-2.5 py-1 rounded-lg bg-zinc-800 border border-zinc-600 text-xs font-bold text-zinc-300 text-center min-w-[96px] shrink-0">
+                行駛中
+            </div>
+        </div>
+    </div>
+
+    <!-- 遊戲畫布區域 -->
+    <div class="relative flex-1 w-full overflow-hidden bg-zinc-800">
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- 借過！(Dash) 按鈕 -->
+        <div id="dash-container" class="absolute bottom-5 right-4 z-20 hidden flex flex-col items-center">
+            <button id="dash-btn" class="dash-btn relative w-20 h-20 rounded-full flex flex-col items-center justify-center text-white font-black border-2 border-amber-200 cursor-pointer">
+                <span class="text-xl leading-none">借過!</span>
+                <span id="dash-cd-text" class="text-[10px] font-bold mt-1 text-amber-100">READY</span>
+                <svg class="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 80 80">
+                    <circle id="dash-ring" cx="40" cy="40" r="37" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="4" stroke-dasharray="232.48" stroke-dashoffset="0" stroke-linecap="round"></circle>
+                </svg>
+            </button>
+            <span class="text-[10px] text-white/70 bg-black/40 px-2 py-0.5 rounded-full mt-1 font-medium">空白鍵 / 點擊</span>
+        </div>
+
+        <!-- 開始畫面 Overlay -->
+        <div id="start-screen" class="absolute inset-0 bg-zinc-900/90 backdrop-blur-sm z-30 flex flex-col items-center justify-center p-6 text-center">
+            <div class="w-full max-w-xs bg-zinc-800 border-t-8 border-[#9A3B26] rounded-2xl p-6 shadow-2xl">
+                <div class="inline-block px-3 py-1 rounded-full bg-[#9A3B26]/20 border border-[#9A3B26] text-amber-300 text-xs font-bold mb-3">
+                    港鐵屯馬線 全線 27 站
+                </div>
+                <h1 class="text-3xl font-black text-white tracking-tight mb-1">
+                    屯馬線<br>大作戰
+                </h1>
+                <p class="text-zinc-300 text-sm mb-4">
+                    每次開局隨機抽方向：<br>
+                    <span class="text-amber-400 font-bold">屯門方向</span>（返工） / <span class="text-sky-400 font-bold">烏溪沙方向</span>（放工）
+                </p>
+
+                <!-- 圖例說明 -->
+                <div class="grid grid-cols-2 gap-2 text-left bg-zinc-900/70 rounded-xl p-3 mb-4 text-xs text-zinc-300">
+                    <div class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-full bg-sky-400 inline-block"></span> 你 (打工仔)</div>
+                    <div class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-full bg-amber-300 border-2 border-amber-500 inline-block"></span> 扶手柱(防撞)</div>
+                    <div class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-full bg-emerald-500 inline-block"></span> 背囊佬(大撞力)</div>
+                    <div class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-full bg-purple-500 inline-block"></span> 買餸車阿婆</div>
+                    <div class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-full bg-pink-500 inline-block"></span> 低頭族(阻路)</div>
+                    <div class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-full bg-red-500 inline-block"></span> 大聲播片阿叔</div>
+                </div>
+
+                <p class="text-[11px] text-zinc-400 mb-4">
+                    貼近人潮會扣耐力，冇人貼住先會慢回<br>
+                    操作：拖曳移動 / WASD・撳「借過！」衝圍
+                </p>
+
+                <button id="start-btn" class="w-full py-3.5 rounded-xl mtr-brown hover:brightness-110 active:scale-95 transition text-white font-black text-lg shadow-lg cursor-pointer">
+                    抽車上車！
+                </button>
+            </div>
+        </div>
+
+        <!-- 結束畫面 Overlay -->
+        <div id="end-screen" class="absolute inset-0 bg-zinc-900/90 backdrop-blur-sm z-30 flex flex-col items-center justify-center p-6 text-center hidden">
+            <div id="end-card" class="w-full max-w-xs bg-zinc-800 border-t-8 border-red-500 rounded-2xl p-6 shadow-2xl">
+                <div id="end-emoji" class="text-5xl mb-2">😭</div>
+                <h2 id="end-title" class="text-2xl font-black text-white mb-1">被逼落車！遲到啦！</h2>
+                <p id="end-desc" class="text-zinc-300 text-sm mb-4">喺大圍站比人潮沖咗出去...</p>
+
+                <div class="bg-zinc-900/80 rounded-xl p-3 mb-5 flex justify-around text-center">
+                    <div>
+                        <div class="text-[10px] text-zinc-400">到達車站</div>
+                        <div id="end-station" class="text-lg font-black text-amber-400">大圍</div>
+                    </div>
+                    <div class="w-px bg-zinc-700"></div>
+                    <div>
+                        <div class="text-[10px] text-zinc-400">進度</div>
+                        <div id="end-progress" class="text-lg font-black text-white">4 / 27</div>
+                    </div>
+                </div>
+
+                <button id="retry-btn" class="w-full py-3.5 rounded-xl mtr-brown hover:brightness-110 active:scale-95 transition text-white font-black text-lg shadow-lg cursor-pointer">
+                    再抽下班車
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(() => {
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const hud = document.getElementById('hud');
+    const originLabel = document.getElementById('origin-label');
+    const destLabel = document.getElementById('dest-label');
+    const directionBadge = document.getElementById('direction-badge');
+    const staminaBar = document.getElementById('stamina-bar');
+    const staminaText = document.getElementById('stamina-text');
+    const dashContainer = document.getElementById('dash-container');
+    const dashBtn = document.getElementById('dash-btn');
+    const dashCdText = document.getElementById('dash-cd-text');
+    const dashRing = document.getElementById('dash-ring');
+    const startScreen = document.getElementById('start-screen');
+    const endScreen = document.getElementById('end-screen');
+    const endCard = document.getElementById('end-card');
+    const endEmoji = document.getElementById('end-emoji');
+    const endTitle = document.getElementById('end-title');
+    const endDesc = document.getElementById('end-desc');
+    const endStation = document.getElementById('end-station');
+    const endProgress = document.getElementById('end-progress');
+    const startBtn = document.getElementById('start-btn');
+    const retryBtn = document.getElementById('retry-btn');
+
+    const routeProgress = document.getElementById('route-progress');
+    const stationCountEl = document.getElementById('station-count');
+    const currentStationEl = document.getElementById('current-station');
+    const statusSubtext = document.getElementById('status-subtext');
+    const doorBadge = document.getElementById('door-badge');
+
+    // 屯馬線全線 27 站（烏溪沙 → 屯門）
+    const BASE_STATIONS = [
+        { name: '烏溪沙', doors: 'right', crowd: 3,  msg: '起點站，仲好鬆動' },
+        { name: '馬鞍山', doors: 'left',  crowd: 4,  msg: '開始多返工友' },
+        { name: '恆安',   doors: 'right', crowd: 4,  msg: '慢慢填滿車廂' },
+        { name: '大水坑', doors: 'left',  crowd: 4,  msg: '有啲迫啦！' },
+        { name: '石門',   doors: 'right', crowd: 5,  msg: '寫字樓客上車' },
+        { name: '第一城', doors: 'left',  crowd: 5,  msg: '屋苑人流唔少' },
+        { name: '沙田圍', doors: 'right', crowd: 5,  msg: '開始攝位' },
+        { name: '車公廟', doors: 'left',  crowd: 5,  msg: '準備入大圍！' },
+        { name: '大圍',   doors: 'both',  crowd: 9,  msg: '大圍地獄！兩邊開門！' },
+        { name: '顯徑',   doors: 'right', crowd: 4,  msg: '稍微抖抖氣' },
+        { name: '鑽石山', doors: 'left',  crowd: 7,  msg: '轉車客湧入嚟！' },
+        { name: '啟德',   doors: 'right', crowd: 6,  msg: '新區人流唔少' },
+        { name: '宋皇臺', doors: 'left',  crowd: 5,  msg: '頂住先' },
+        { name: '土瓜灣', doors: 'right', crowd: 5,  msg: '街坊上車' },
+        { name: '何文田', doors: 'both',  crowd: 7,  msg: '兩邊都有人上落' },
+        { name: '紅磡',   doors: 'both',  crowd: 10, msg: '紅磡終極大佬！死守！' },
+        { name: '尖東',   doors: 'left',  crowd: 7,  msg: '轉車人潮未散' },
+        { name: '柯士甸', doors: 'right', crowd: 6,  msg: '繼續頂住' },
+        { name: '南昌',   doors: 'left',  crowd: 8,  msg: '東涌線轉車潮！' },
+        { name: '美孚',   doors: 'right', crowd: 8,  msg: '荃灣線轉車迫到爆！' },
+        { name: '荃灣西', doors: 'left',  crowd: 6,  msg: '開始有人落車，頂住！' },
+        { name: '錦上路', doors: 'right', crowd: 5,  msg: '稍為鬆動少少' },
+        { name: '元朗',   doors: 'both',  crowd: 8,  msg: '元朗大站！守住車門！' },
+        { name: '朗屏',   doors: 'left',  crowd: 5,  msg: '就快到啦' },
+        { name: '天水圍', doors: 'right', crowd: 6,  msg: '最後幾站' },
+        { name: '兆康',   doors: 'left',  crowd: 6,  msg: '尾二站，唔好鬆懈！' },
+        { name: '屯門',   doors: 'both',  crowd: 0,  msg: '到達終點站：屯門！' }
+    ];
+
+    let direction = 'work'; // 'work' (屯門方向) | 'offwork' (烏溪沙方向)
+    let stations = BASE_STATIONS.map(s => ({ ...s }));
+
+    let width = 360;
+    let height = 600;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    let car = { x: 30, y: 20, w: 300, h: 560 };
+    let poles = [];
+    let doorSegments = [];
+
+    let gameState = 'menu';
+    let stationIndex = 0;
+    let phaseTimer = 0;
+    let shakeAmount = 0;
+    let doorOpenAnim = 0;
+    let currentDoorSide = 'right';
+
+    let callouts = [];
+
+    let player = {
+        x: 180, y: 300, vx: 0, vy: 0, r: 15,
+        speed: 260,
+        stamina: 100,
+        holdingPole: false,
+        dashCd: 0,
+        dashMaxCd: 3.5,
+        dashTime: 0,
+        dashDirX: 0,
+        dashDirY: -1,
+        facingX: 0,
+        facingY: -1
+    };
+
+    let npcs = [];
+    let speedLines = [];
+
+    let keys = {};
+    let pointerActive = false;
+    let pointerId = null;
+    let targetPos = { x: 0, y: 0 };
+
+    function pickRandomDirection() {
+        direction = Math.random() < 0.5 ? 'work' : 'offwork';
+        if (direction === 'work') {
+            stations = BASE_STATIONS.map(s => ({ ...s }));
+            originLabel.textContent = '烏溪沙';
+            destLabel.textContent = '屯門';
+            directionBadge.textContent = '屯門方向';
+            directionBadge.className = 'px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[10px] font-bold shrink-0';
+        } else {
+            const rev = BASE_STATIONS.slice().reverse();
+            stations = rev.map((s, idx) => {
+                const isLast = idx === rev.length - 1;
+                const flippedDoor = s.doors === 'left' ? 'right' : (s.doors === 'right' ? 'left' : 'both');
+                return {
+                    ...s,
+                    doors: flippedDoor,
+                    crowd: isLast ? 0 : Math.max(4, s.crowd),
+                    msg: isLast ? '到達終點站：烏溪沙！' : s.msg
+                };
+            });
+            originLabel.textContent = '屯門';
+            destLabel.textContent = '烏溪沙';
+            directionBadge.textContent = '烏溪沙方向';
+            directionBadge.className = 'px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-300 text-[10px] font-bold shrink-0';
+        }
+    }
+
+    function pickCornerOrEdgeTarget() {
+        const corners = [
+            { x: car.x + 26, y: car.y + 28 },
+            { x: car.x + car.w - 26, y: car.y + 28 },
+            { x: car.x + 26, y: car.y + car.h - 28 },
+            { x: car.x + car.w - 26, y: car.y + car.h - 28 }
+        ];
+        if (Math.random() < 0.65) {
+            const c = corners[Math.floor(Math.random() * corners.length)];
+            return {
+                x: c.x + (Math.random() - 0.5) * 34,
+                y: c.y + (Math.random() - 0.5) * 30
+            };
+        }
+        const onLeft = Math.random() < 0.5;
+        return {
+            x: onLeft ? car.x + 24 : car.x + car.w - 24,
+            y: car.y + 28 + Math.random() * (car.h - 56)
+        };
+    }
+
+    function resize() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        width = rect.width;
+        height = rect.height;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const padX = Math.max(36, width * 0.11);
+        const padY = 20;
+        car.x = padX;
+        car.y = padY;
+        car.w = width - padX * 2;
+        car.h = height - padY * 2;
+
+        const dLen = Math.min(130, car.h * 0.24);
+        doorSegments = [
+            { y1: car.y + car.h * 0.18, y2: car.y + car.h * 0.18 + dLen },
+            { y1: car.y + car.h * 0.82 - dLen, y2: car.y + car.h * 0.82 }
+        ];
+
+        poles = [
+            { x: car.x + car.w * 0.5, y: car.y + car.h * 0.28, r: 9 },
+            { x: car.x + car.w * 0.5, y: car.y + car.h * 0.50, r: 9 },
+            { x: car.x + car.w * 0.5, y: car.y + car.h * 0.72, r: 9 }
+        ];
+
+        if (gameState === 'menu') {
+            player.x = car.x + car.w * 0.5;
+            player.y = car.y + car.h * 0.5;
+        }
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    for (let i = 0; i < 18; i++) {
+        speedLines.push({
+            x: Math.random() * 40,
+            y: Math.random() * 800,
+            len: 30 + Math.random() * 50,
+            side: i % 2 === 0 ? 'left' : 'right'
+        });
+    }
+
+    function addCallout(text, x, y, color = '#fff', life = 1.1) {
+        callouts.push({ text, x, y, vy: -32, color, life, maxLife: life });
+    }
+
+    function updateHUD() {
+        const st = stations[stationIndex];
+        currentStationEl.textContent = st.name;
+        stationCountEl.textContent = `${stationIndex + 1} / ${stations.length} 站`;
+        const pct = (stationIndex / (stations.length - 1)) * 100;
+        routeProgress.style.width = `${pct}%`;
+
+        const stam = Math.max(0, Math.min(100, player.stamina));
+        staminaBar.style.width = `${stam}%`;
+        staminaBar.className = `h-full transition-all duration-100 rounded-full ${stam > 35 ? 'bg-emerald-400' : 'bg-red-500'}`;
+        staminaText.textContent = `${Math.ceil(stam)}`;
+
+        let badgeText = '行駛中';
+        let badgeCls = 'px-2.5 py-1 rounded-lg bg-zinc-800 border border-zinc-600 text-xs font-bold text-zinc-300 text-center min-w-[96px] shrink-0';
+
+        if (gameState === 'moving') {
+            statusSubtext.textContent = `前往：${st.name}`;
+            badgeText = '🚆 行駛中';
+        } else if (gameState === 'warning') {
+            statusSubtext.textContent = st.msg;
+            if (currentDoorSide === 'left') badgeText = '⬅ 左邊開門';
+            else if (currentDoorSide === 'right') badgeText = '右邊開門 ➡';
+            else badgeText = '⬅ 兩邊開門 ➡';
+            badgeCls = 'px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400 text-xs font-black text-amber-300 text-center min-w-[96px] shrink-0 animate-blink';
+        } else if (gameState === 'open') {
+            statusSubtext.textContent = '頂住呀！唔好比人逼出去！';
+            badgeText = '🚨 車門已開';
+            badgeCls = 'px-2.5 py-1 rounded-lg bg-red-500/25 border border-red-400 text-xs font-black text-red-300 text-center min-w-[96px] shrink-0';
+        }
+        doorBadge.textContent = badgeText;
+        doorBadge.className = badgeCls;
+    }
+
+    function spawnNPC(type, x, y, targetX, targetY) {
+        let r = 14, mass = 1.0, speed = 85, color = '#94a3b8', pushBonus = 1.0;
+        if (type === 'backpack') {
+            r = 16; mass = 1.4; speed = 92; color = '#10b981'; pushBonus = 1.6;
+        } else if (type === 'auntie') {
+            r = 19; mass = 2.8; speed = 78; color = '#a855f7'; pushBonus = 2.1;
+        } else if (type === 'phone') {
+            r = 14; mass = 1.3; speed = 42; color = '#ec4899'; pushBonus = 1.1;
+        } else if (type === 'uncle') {
+            r = 16; mass = 1.6; speed = 56; color = '#ef4444'; pushBonus = 1.4;
+        }
+        npcs.push({
+            type, x, y, vx: 0, vy: 0, r, mass, speed, color, pushBonus,
+            tx: targetX, ty: targetY,
+            exiting: false,
+            retargetTimer: 1.6 + Math.random() * 2.4
+        });
+    }
+
+    function pickNPCType(stationIdx) {
+        const roll = Math.random();
+        if (stationIdx >= 2 && roll < 0.14) return 'uncle';
+        if (stationIdx >= 3 && roll < 0.30) return 'auntie';
+        if (stationIdx >= 1 && roll < 0.54) return 'backpack';
+        if (roll < 0.72) return 'phone';
+        return 'normal';
+    }
+
+    function spawnStationCrowd() {
+        const st = stations[stationIndex];
+        const count = st.crowd;
+        if (count <= 0) return;
+
+        const openSides = currentDoorSide === 'both' ? ['left', 'right'] : [currentDoorSide];
+        const exitCount = Math.min(npcs.length, Math.floor(count * 0.45));
+        for (let i = 0; i < exitCount; i++) {
+            const npc = npcs[i];
+            if (!npc) continue;
+            npc.exiting = true;
+            const side = openSides[Math.floor(Math.random() * openSides.length)];
+            const seg = doorSegments[Math.floor(Math.random() * doorSegments.length)];
+            npc.tx = side === 'left' ? car.x - 45 : car.x + car.w + 45;
+            npc.ty = seg.y1 + Math.random() * (seg.y2 - seg.y1);
+        }
+
+        for (let i = 0; i < count; i++) {
+            const side = openSides[i % openSides.length];
+            const seg = doorSegments[Math.floor(Math.random() * doorSegments.length)];
+            const startX = side === 'left'
+                ? car.x - 24 - Math.random() * 55
+                : car.x + car.w + 24 + Math.random() * 55;
+            const startY = seg.y1 + 12 + Math.random() * (seg.y2 - seg.y1 - 24);
+
+            // 約 42% 新上車乘客會直接衝去角落／邊位搶位
+            let tx, ty;
+            if (Math.random() < 0.42) {
+                const g = pickCornerOrEdgeTarget();
+                tx = g.x;
+                ty = g.y;
+            } else {
+                tx = car.x + 28 + Math.random() * (car.w - 56);
+                ty = car.y + 36 + Math.random() * (car.h - 72);
+            }
+            spawnNPC(pickNPCType(stationIndex), startX, startY, tx, ty);
+        }
+
+        if (npcs.length > 34) {
+            npcs.splice(0, npcs.length - 34);
+        }
+    }
+
+    function startGame() {
+        pickRandomDirection();
+        startScreen.classList.add('hidden');
+        endScreen.classList.add('hidden');
+        hud.classList.remove('hidden');
+        dashContainer.classList.remove('hidden');
+
+        stationIndex = 0;
+        npcs = [];
+        callouts = [];
+        player.x = car.x + car.w * 0.5;
+        player.y = car.y + car.h * 0.5;
+        player.vx = 0;
+        player.vy = 0;
+        player.stamina = 100;
+        player.dashCd = 0;
+        player.dashTime = 0;
+        doorOpenAnim = 0;
+
+        const initCount = direction === 'offwork' ? 7 : 4;
+        for (let i = 0; i < initCount; i++) {
+            const g = Math.random() < 0.45 ? pickCornerOrEdgeTarget() : {
+                x: car.x + 40 + Math.random() * (car.w - 80),
+                y: car.y + 60 + Math.random() * (car.h - 120)
+            };
+            spawnNPC('normal',
+                car.x + 40 + Math.random() * (car.w - 80),
+                car.y + 60 + Math.random() * (car.h - 120),
+                g.x, g.y
+            );
+        }
+
+        enterWarningPhase();
+    }
+
+    function enterWarningPhase() {
+        const st = stations[stationIndex];
+        currentDoorSide = st.doors;
+        gameState = 'warning';
+        phaseTimer = 2.1;
+        updateHUD();
+        addCallout(`下一站：${st.name}`, width / 2, car.y + 60, '#fbbf24', 1.4);
+    }
+
+    function enterOpenPhase() {
+        if (stationIndex === stations.length - 1) {
+            triggerVictory();
+            return;
+        }
+        gameState = 'open';
+        phaseTimer = 4.8 + Math.min(2.0, stations[stationIndex].crowd * 0.16);
+        spawnStationCrowd();
+        updateHUD();
+        const name = stations[stationIndex].name;
+        if (name === '大圍' || name === '紅磡' || name === '元朗') {
+            addCallout('大堆人衝入嚟啦！', width / 2, car.y + car.h * 0.35, '#f87171', 1.5);
+        } else {
+            addCallout('請勿靠近車門', width / 2, car.y + car.h * 0.35, '#fbbf24', 1.2);
+        }
+    }
+
+    function enterMovingPhase() {
+        gameState = 'moving';
+        phaseTimer = 2.9;
+        npcs = npcs.filter(n => n.x > car.x - 10 && n.x < car.x + car.w + 10);
+        npcs.forEach(n => {
+            n.exiting = false;
+            if (Math.random() < 0.45) {
+                const g = pickCornerOrEdgeTarget();
+                n.tx = g.x;
+                n.ty = g.y;
+            } else {
+                n.tx = car.x + 28 + Math.random() * (car.w - 56);
+                n.ty = car.y + 36 + Math.random() * (car.h - 72);
+            }
+        });
+        stationIndex++;
+        updateHUD();
+        addCallout('嘟嘟嘟... 關門！', width / 2, car.y + 70, '#a3e635', 1.1);
+    }
+
+    function triggerGameOver(reasonType = 'pushed') {
+        gameState = 'gameover';
+        const st = stations[stationIndex];
+        const dirText = direction === 'work' ? '屯門方向・返工' : '烏溪沙方向・放工';
+        endCard.className = 'w-full max-w-xs bg-zinc-800 border-t-8 border-red-500 rounded-2xl p-6 shadow-2xl';
+        endEmoji.textContent = '😭';
+        if (reasonType === 'faint_open') {
+            endTitle.textContent = '耐力歸零！';
+            endDesc.textContent = `你喺「${st.name}」站（${dirText}）頂唔順暈低，俾人順手抬咗出月台！`;
+        } else if (reasonType === 'faint_moving') {
+            endTitle.textContent = '耐力歸零！';
+            endDesc.textContent = `你喺「${st.name}」站往下一站途中（${dirText}）體力不支，暈低喺車廂地板！`;
+        } else {
+            endTitle.textContent = direction === 'work' ? '被逼落車！遲到啦！' : '被逼落車！收工唔順！';
+            endDesc.textContent = direction === 'work'
+                ? `喺「${st.name}」站頂唔住，比人潮逼咗出月台...`
+                : `喺「${st.name}」站比人潮沖咗出月台，放工返唔切屋企啦！`;
+        }
+        endStation.textContent = st.name;
+        endProgress.textContent = `${stationIndex + 1} / ${stations.length}`;
+        endScreen.classList.remove('hidden');
+        hud.classList.add('hidden');
+        dashContainer.classList.add('hidden');
+    }
+
+    function triggerVictory() {
+        gameState = 'victory';
+        endCard.className = 'w-full max-w-xs bg-zinc-800 border-t-8 border-emerald-500 rounded-2xl p-6 shadow-2xl';
+        endEmoji.textContent = '🎉';
+        if (direction === 'work') {
+            endTitle.textContent = '成功打卡返工！';
+            endDesc.textContent = '由烏溪沙頂足 27 個站去到屯門，你係真正嘅打工仔戰神！';
+        } else {
+            endTitle.textContent = '準時收工返屋企！';
+            endDesc.textContent = '由屯門頂足 27 個站返到烏溪沙，趕得切食飯同抖吓！';
+        }
+        endStation.textContent = direction === 'work' ? '屯門' : '烏溪沙';
+        endProgress.textContent = `${stations.length} / ${stations.length}`;
+        endScreen.classList.remove('hidden');
+        hud.classList.add('hidden');
+        dashContainer.classList.add('hidden');
+    }
+
+    function triggerDash() {
+        if (gameState !== 'moving' && gameState !== 'warning' && gameState !== 'open') return;
+        if (player.dashCd > 0 || player.stamina < 12) return;
+
+        player.stamina = Math.max(0, player.stamina - 12);
+        player.dashCd = player.dashMaxCd;
+        player.dashTime = 0.24;
+        const len = Math.hypot(player.facingX, player.facingY) || 1;
+        player.dashDirX = player.facingX / len;
+        player.dashDirY = player.facingY / len;
+        shakeAmount = 5;
+        addCallout('借過！', player.x, player.y - 24, '#fde047', 0.9);
+    }
+
+    function isAtDoor(y) {
+        return doorSegments.some(s => y >= s.y1 + 4 && y <= s.y2 - 4);
+    }
+
+    function isDoorOpenOnSide(side) {
+        if (gameState !== 'open') return false;
+        return currentDoorSide === 'both' || currentDoorSide === side;
+    }
+
+    function update(dt) {
+        if (shakeAmount > 0) shakeAmount = Math.max(0, shakeAmount - dt * 22);
+
+        for (let i = callouts.length - 1; i >= 0; i--) {
+            const c = callouts[i];
+            c.y += c.vy * dt;
+            c.life -= dt;
+            if (c.life <= 0) callouts.splice(i, 1);
+        }
+
+        if (gameState === 'menu' || gameState === 'gameover' || gameState === 'victory') {
+            return;
+        }
+
+        const targetDoor = gameState === 'open' ? 1 : 0;
+        doorOpenAnim += (targetDoor - doorOpenAnim) * Math.min(1, dt * 8);
+
+        phaseTimer -= dt;
+        if (phaseTimer <= 0) {
+            if (gameState === 'warning') enterOpenPhase();
+            else if (gameState === 'open') enterMovingPhase();
+            else if (gameState === 'moving') enterWarningPhase();
+        }
+
+        if (gameState === 'moving') {
+            speedLines.forEach(s => {
+                s.y += 650 * dt;
+                if (s.y > height + 60) s.y = -60;
+            });
+        }
+
+        if (player.dashCd > 0) {
+            player.dashCd = Math.max(0, player.dashCd - dt);
+            dashBtn.disabled = true;
+            dashCdText.textContent = `${player.dashCd.toFixed(1)}s`;
+            const ratio = player.dashCd / player.dashMaxCd;
+            dashRing.style.strokeDashoffset = (232.48 * ratio).toFixed(1);
+        } else {
+            dashBtn.disabled = false;
+            dashCdText.textContent = 'READY';
+            dashRing.style.strokeDashoffset = '0';
+        }
+
+        let moveX = 0, moveY = 0;
+        if (keys['ArrowLeft'] || keys['KeyA']) moveX -= 1;
+        if (keys['ArrowRight'] || keys['KeyD']) moveX += 1;
+        if (keys['ArrowUp'] || keys['KeyW']) moveY -= 1;
+        if (keys['ArrowDown'] || keys['KeyS']) moveY += 1;
+
+        if (moveX !== 0 || moveY !== 0) {
+            const l = Math.hypot(moveX, moveY);
+            moveX /= l;
+            moveY /= l;
+            player.facingX = moveX;
+            player.facingY = moveY;
+        } else if (pointerActive) {
+            const dx = targetPos.x - player.x;
+            const dy = targetPos.y - player.y;
+            const d = Math.hypot(dx, dy);
+            if (d > 8) {
+                moveX = dx / d;
+                moveY = dy / d;
+                player.facingX = moveX;
+                player.facingY = moveY;
+            }
+        }
+
+        player.holdingPole = poles.some(p => Math.hypot(player.x - p.x, player.y - p.y) < p.r + player.r + 18);
+
+        if (player.dashTime > 0) {
+            player.dashTime -= dt;
+            player.vx = player.dashDirX * 560;
+            player.vy = player.dashDirY * 560;
+        } else {
+            const targetVx = moveX * player.speed;
+            const targetVy = moveY * player.speed;
+            player.vx += (targetVx - player.vx) * Math.min(1, dt * 11);
+            player.vy += (targetVy - player.vy) * Math.min(1, dt * 11);
+        }
+
+        player.x += player.vx * dt;
+        player.y += player.vy * dt;
+
+        // NPC 移動與週期性搶角落／邊位
+        for (let i = 0; i < npcs.length; i++) {
+            const n = npcs[i];
+            n.retargetTimer -= dt;
+            if (!n.exiting && n.retargetTimer <= 0) {
+                n.retargetTimer = 1.8 + Math.random() * 2.5;
+                if (Math.random() < 0.48) {
+                    const g = pickCornerOrEdgeTarget();
+                    n.tx = g.x;
+                    n.ty = g.y;
+                } else {
+                    n.tx = car.x + 28 + Math.random() * (car.w - 56);
+                    n.ty = car.y + 36 + Math.random() * (car.h - 72);
+                }
+            }
+            const dx = n.tx - n.x;
+            const dy = n.ty - n.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 6) {
+                const sp = n.exiting ? n.speed * 1.25 : n.speed;
+                n.vx += ((dx / dist) * sp - n.vx) * Math.min(1, dt * 5);
+                n.vy += ((dy / dist) * sp - n.vy) * Math.min(1, dt * 5);
+            } else {
+                n.vx *= 0.88;
+                n.vy *= 0.88;
+            }
+            n.x += n.vx * dt;
+            n.y += n.vy * dt;
+        }
+
+        // NPC 互撞分離
+        for (let i = 0; i < npcs.length; i++) {
+            for (let j = i + 1; j < npcs.length; j++) {
+                const a = npcs[i], b = npcs[j];
+                const dx = b.x - a.x, dy = b.y - a.y;
+                const d = Math.hypot(dx, dy);
+                const minD = a.r + b.r + 1;
+                if (d > 0.001 && d < minD) {
+                    const overlap = minD - d;
+                    const nx = dx / d, ny = dy / d;
+                    const totalM = a.mass + b.mass;
+                    a.x -= nx * overlap * (b.mass / totalM);
+                    a.y -= ny * overlap * (b.mass / totalM);
+                    b.x += nx * overlap * (a.mass / totalM);
+                    b.y += ny * overlap * (a.mass / totalM);
+                }
+            }
+        }
+
+        // 玩家與 NPC 碰撞 + 貼近扣耐力 + 阿叔音波
+        const resist = player.holdingPole ? 0.35 : (player.dashTime > 0 ? 0.15 : 1.0);
+        let underPressure = false;
+
+        for (let i = 0; i < npcs.length; i++) {
+            const n = npcs[i];
+            const dx = player.x - n.x;
+            const dy = player.y - n.y;
+            const d = Math.hypot(dx, dy);
+            const minD = player.r + n.r;
+
+            // 貼近壓迫感（空隙少於 26px）
+            const crowdDist = minD + 26;
+            if (d < crowdDist) {
+                underPressure = true;
+                const closeness = 1 - Math.max(0, (d - minD) / 26);
+                player.stamina -= (1.5 + 2.1 * closeness) * dt * (0.75 + 0.25 * n.mass);
+            }
+
+            // 大聲播片阿叔音波扣耐力
+            if (n.type === 'uncle' && d < 68) {
+                underPressure = true;
+                player.stamina -= 11 * dt;
+            }
+
+            if (d > 0.001 && d < minD) {
+                const overlap = minD - d;
+                const nx = dx / d, ny = dy / d;
+                const pushForce = overlap * n.pushBonus * resist;
+                player.x += nx * pushForce * 0.72;
+                player.y += ny * pushForce * 0.72;
+                player.vx += nx * n.pushBonus * resist * 45;
+                player.vy += ny * n.pushBonus * resist * 45;
+
+                const npcPush = player.dashTime > 0 ? overlap * 2.2 : overlap * 0.35;
+                n.x -= nx * npcPush;
+                n.y -= ny * npcPush;
+
+                player.stamina -= 3.2 * dt * n.mass;
+            }
+        }
+
+        // 周圍無人貼住先會慢慢回耐力
+        if (!underPressure) {
+            if (player.holdingPole) player.stamina = Math.min(100, player.stamina + 2.2 * dt);
+            else player.stamina = Math.min(100, player.stamina + 0.8 * dt);
+        }
+
+        // 扶手柱碰撞
+        poles.forEach(p => {
+            const dx = player.x - p.x, dy = player.y - p.y;
+            const d = Math.hypot(dx, dy);
+            const minD = player.r + p.r;
+            if (d > 0.001 && d < minD) {
+                const nx = dx / d, ny = dy / d;
+                player.x = p.x + nx * minD;
+                player.y = p.y + ny * minD;
+            }
+        });
+
+        player.y = Math.max(car.y + player.r + 6, Math.min(car.y + car.h - player.r - 6, player.y));
+
+        const leftWallOpen = isDoorOpenOnSide('left') && isAtDoor(player.y);
+        const rightWallOpen = isDoorOpenOnSide('right') && isAtDoor(player.y);
+
+        if (!leftWallOpen && player.x - player.r < car.x) {
+            player.x = car.x + player.r;
+            player.vx = Math.max(0, player.vx);
+        }
+        if (!rightWallOpen && player.x + player.r > car.x + car.w) {
+            player.x = car.x + car.w - player.r;
+            player.vx = Math.min(0, player.vx);
+        }
+
+        if (leftWallOpen && player.x < car.x - 10) {
+            triggerGameOver('pushed');
+            return;
+        } else if (rightWallOpen && player.x > car.x + car.w + 10) {
+            triggerGameOver('pushed');
+            return;
+        }
+
+        if (player.stamina <= 0) {
+            triggerGameOver(gameState === 'open' ? 'faint_open' : 'faint_moving');
+            return;
+        }
+
+        updateHUD();
+    }
+
+    function drawCarriage() {
+        ctx.fillStyle = '#3f3f46';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.moveTo(car.x - 10, 0);
+        ctx.lineTo(car.x - 10, height);
+        ctx.moveTo(car.x + car.w + 10, 0);
+        ctx.lineTo(car.x + car.w + 10, height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (gameState === 'moving') {
+            ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+            ctx.lineWidth = 2;
+            speedLines.forEach(s => {
+                const lx = s.side === 'left' ? Math.min(car.x - 18, 12 + (s.x % 20)) : car.x + car.w + 18 + (s.x % 20);
+                ctx.beginPath();
+                ctx.moveTo(lx, s.y);
+                ctx.lineTo(lx, s.y + s.len);
+                ctx.stroke();
+            });
+        }
+
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.roundRect(car.x - 6, car.y + 4, car.w + 12, car.h + 4, 16);
+        ctx.fill();
+
+        ctx.fillStyle = '#d4d4d8';
+        ctx.beginPath();
+        ctx.roundRect(car.x, car.y, car.w, car.h, 12);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+        ctx.lineWidth = 1;
+        for (let y = car.y + 40; y < car.y + car.h; y += 40) {
+            ctx.beginPath();
+            ctx.moveTo(car.x, y);
+            ctx.lineTo(car.x + car.w, y);
+            ctx.stroke();
+        }
+
+        const seatW = 20;
+        const midY1 = doorSegments[0].y2 + 12;
+        const midY2 = doorSegments[1].y1 - 12;
+        if (midY2 > midY1 + 20) {
+            ctx.fillStyle = '#eab308';
+            ctx.fillRect(car.x + 2, midY1, seatW, midY2 - midY1);
+            ctx.fillRect(car.x + car.w - seatW - 2, midY1, seatW, midY2 - midY1);
+            ctx.strokeStyle = '#ca8a04';
+            ctx.strokeRect(car.x + 2, midY1, seatW, midY2 - midY1);
+            ctx.strokeRect(car.x + car.w - seatW - 2, midY1, seatW, midY2 - midY1);
+        }
+
+        ctx.strokeStyle = '#9A3B26';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.roundRect(car.x, car.y, car.w, car.h, 12);
+        ctx.stroke();
+
+        ['left', 'right'].forEach(side => {
+            const x = side === 'left' ? car.x : car.x + car.w;
+            const willOpen = (gameState === 'warning' || gameState === 'open') && (currentDoorSide === 'both' || currentDoorSide === side);
+
+            doorSegments.forEach(seg => {
+                ctx.strokeStyle = willOpen ? '#ef4444' : '#52525b';
+                ctx.lineWidth = 9;
+                ctx.beginPath();
+                ctx.moveTo(x, seg.y1);
+                ctx.lineTo(x, seg.y2);
+                ctx.stroke();
+
+                if (gameState === 'warning' && willOpen) {
+                    const pulse = 0.4 + 0.6 * Math.abs(Math.sin(performance.now() * 0.01));
+                    ctx.fillStyle = `rgba(245, 158, 11, ${pulse * 0.35})`;
+                    const wx = side === 'left' ? car.x : car.x + car.w - 30;
+                    ctx.fillRect(wx, seg.y1, 30, seg.y2 - seg.y1);
+                }
+
+                const anim = willOpen ? doorOpenAnim : 0;
+                const half = (seg.y2 - seg.y1) / 2;
+                const slide = anim * (half - 6);
+                ctx.strokeStyle = '#e4e4e7';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(x, seg.y1);
+                ctx.lineTo(x, seg.y1 + half - slide);
+                ctx.moveTo(x, seg.y2);
+                ctx.lineTo(x, seg.y2 - half + slide);
+                ctx.stroke();
+            });
+        });
+
+        poles.forEach(p => {
+            const near = Math.hypot(player.x - p.x, player.y - p.y) < p.r + player.r + 18;
+            if (near) {
+                ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r + 16, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.fillStyle = '#71717a';
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r + 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#f4f4f5';
+            ctx.beginPath();
+            ctx.arc(p.x - 1, p.y - 1, p.r - 2, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+    function drawNPCs() {
+        npcs.forEach(n => {
+            if (n.type === 'uncle') {
+                ctx.beginPath();
+                ctx.arc(n.x, n.y, 68, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.13)';
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
+
+            ctx.fillStyle = 'rgba(0,0,0,0.22)';
+            ctx.beginPath();
+            ctx.arc(n.x + 2, n.y + 3, n.r, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = n.color;
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#18181b';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            if (n.type === 'backpack') {
+                ctx.fillStyle = '#065f46';
+                ctx.fillRect(n.x - 8, n.y + 4, 16, 10);
+            } else if (n.type === 'auntie') {
+                ctx.fillStyle = '#f3e8ff';
+                ctx.font = 'bold 10px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('車', n.x, n.y);
+            } else if (n.type === 'phone') {
+                ctx.font = '11px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('📱', n.x, n.y);
+            } else if (n.type === 'uncle') {
+                ctx.font = '11px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('📢', n.x, n.y);
+            }
+        });
+    }
+
+    function drawPlayer() {
+        if (player.holdingPole) {
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.r + 7, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        if (player.dashTime > 0) {
+            ctx.fillStyle = 'rgba(253, 224, 71, 0.45)';
+            ctx.beginPath();
+            ctx.arc(player.x - player.dashDirX * 14, player.y - player.dashDirY * 14, player.r + 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath();
+        ctx.arc(player.x + 2, player.y + 3, player.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        ctx.fillStyle = '#0c4a6e';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('我', player.x, player.y + 0.5);
+    }
+
+    function drawCallouts() {
+        callouts.forEach(c => {
+            const alpha = Math.max(0, c.life / c.maxLife);
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.font = '900 16px "Noto Sans TC", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+            ctx.strokeText(c.text, c.x, c.y);
+            ctx.fillStyle = c.color;
+            ctx.fillText(c.text, c.x, c.y);
+            ctx.restore();
+        });
+    }
+
+    function render() {
+        ctx.save();
+        if (shakeAmount > 0.2 || gameState === 'moving') {
+            const s = gameState === 'moving' ? 1.1 : shakeAmount;
+            ctx.translate((Math.random() - 0.5) * s * 2, (Math.random() - 0.5) * s * 2);
+        }
+        drawCarriage();
+        drawNPCs();
+        drawPlayer();
+        drawCallouts();
+        ctx.restore();
+    }
+
+    let lastTime = performance.now();
+    function loop(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        update(dt);
+        render();
+        requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('keydown', e => {
+        keys[e.code] = true;
+        if (e.code === 'Space') {
+            e.preventDefault();
+            triggerDash();
+        }
+    });
+    window.addEventListener('keyup', e => {
+        keys[e.code] = false;
+    });
+
+    function updatePointerPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        targetPos.x = e.clientX - rect.left;
+        targetPos.y = e.clientY - rect.top;
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+        if (gameState !== 'moving' && gameState !== 'warning' && gameState !== 'open') return;
+        pointerActive = true;
+        pointerId = e.pointerId;
+        canvas.setPointerCapture(e.pointerId);
+        updatePointerPos(e);
+    });
+    canvas.addEventListener('pointermove', e => {
+        if (!pointerActive || e.pointerId !== pointerId) return;
+        updatePointerPos(e);
+    });
+    function stopPointer(e) {
+        if (e.pointerId === pointerId) {
+            pointerActive = false;
+            pointerId = null;
+        }
+    }
+    canvas.addEventListener('pointerup', stopPointer);
+    canvas.addEventListener('pointercancel', stopPointer);
+
+    dashBtn.addEventListener('click', triggerDash);
+    startBtn.addEventListener('click', startGame);
+    retryBtn.addEventListener('click', startGame);
+
+    requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

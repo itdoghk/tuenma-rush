@@ -287,6 +287,103 @@
     let pointerId = null;
     let targetPos = { x: 0, y: 0 };
 
+    // ========== 新增系統 ==========
+    // 音效系統
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+    const audioEnabled = true;
+    function initAudio() {
+        if (!audioCtx) audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+    function playTone(freq, duration, type = 'sine', volume = 0.1, startTime = 0) {
+        if (!audioEnabled) return;
+        initAudio();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.value = volume;
+        osc.connect(gain).connect(audioCtx.destination);
+        const t = audioCtx.currentTime + startTime;
+        osc.start(t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+        osc.stop(t + duration);
+    }
+    function playNoise(duration, volume = 0.05) {
+        if (!audioEnabled) return;
+        initAudio();
+        const bufferSize = audioCtx.sampleRate * duration;
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+        const source = audioCtx.createBufferSource();
+        const gain = audioCtx.createGain();
+        source.buffer = buffer;
+        gain.gain.value = volume;
+        source.connect(gain).connect(audioCtx.destination);
+        source.start();
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    }
+
+    // 粒子系統
+    let particles = [];
+    function spawnParticles(x, y, color, count = 8, speed = 120, life = 0.6) {
+        for (let i = 0; i < count; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const spd = speed * (0.5 + Math.random() * 0.5);
+            particles.push({
+                x, y,
+                vx: Math.cos(angle) * spd,
+                vy: Math.sin(angle) * spd,
+                color,
+                life, maxLife: life,
+                size: 2 + Math.random() * 3
+            });
+        }
+    }
+    function updateParticles(dt) {
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 200 * dt; // gravity
+            p.life -= dt;
+            if (p.life <= 0) particles.splice(i, 1);
+        }
+    }
+    function drawParticles() {
+        particles.forEach(p => {
+            const alpha = Math.max(0, p.life / p.maxLife);
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        ctx.globalAlpha = 1;
+    }
+
+    // 最高分記錄
+    let highScores = { work: 0, offwork: 0 };
+    try {
+        const saved = localStorage.getItem('tuenmaHighScores');
+        if (saved) highScores = JSON.parse(saved);
+    } catch (e) {}
+
+    // 暫停狀態
+    let isPaused = false;
+
+    // 教學提示
+    let tutorialStep = 0;
+    const tutorialMessages = [
+        '拖曳或 WASD 移動，避開人潮',
+        '靠近扶手柱（黃柱）可回耐力',
+        '按「借過！」或空白鍵衝刺突圍',
+        '車門開時別靠近邊緣，會被擠落車！',
+        '耐力歸零或被擠出門 = Game Over'
+    ];
+
     function pickRandomDirection() {
         direction = Math.random() < 0.5 ? 'work' : 'offwork';
         if (direction === 'work') {
@@ -646,9 +743,13 @@
             if (c.life <= 0) callouts.splice(i, 1);
         }
 
+        updateParticles(dt);
+
         if (gameState === 'menu' || gameState === 'gameover' || gameState === 'victory') {
             return;
         }
+
+        if (isPaused) return;
 
         const targetDoor = gameState === 'open' ? 1 : 0;
         doorOpenAnim += (targetDoor - doorOpenAnim) * Math.min(1, dt * 8);
@@ -977,84 +1078,355 @@
 
     function drawNPCs() {
         npcs.forEach(n => {
+            const time = performance.now() * 0.006;
+            const isMoving = Math.abs(n.vx) > 5 || Math.abs(n.vy) > 5;
+            const facingRight = n.vx >= 0 || (n.vx === 0 && n.facingRight !== false);
+            n.facingRight = facingRight;
+
+            const armSwing = isMoving ? Math.sin(time * 3.5 + n.x * 0.1) * 0.5 : 0;
+            const legSwing = isMoving ? Math.sin(time * 3.5 + n.x * 0.1) * 0.4 : 0;
+
             if (n.type === 'uncle') {
+                const pulse = 0.5 + 0.5 * Math.sin(time * 5);
                 ctx.beginPath();
                 ctx.arc(n.x, n.y, 68, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(239, 68, 68, 0.13)';
+                ctx.fillStyle = `rgba(239, 68, 68, ${0.08 * pulse})`;
                 ctx.fill();
-                ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+                ctx.strokeStyle = `rgba(239, 68, 68, ${0.3 * pulse})`;
                 ctx.lineWidth = 1.5;
+                ctx.setLineDash([8, 6]);
                 ctx.stroke();
+                ctx.setLineDash([]);
             }
 
-            ctx.fillStyle = 'rgba(0,0,0,0.22)';
+            ctx.fillStyle = 'rgba(0,0,0,0.18)';
             ctx.beginPath();
-            ctx.arc(n.x + 2, n.y + 3, n.r, 0, Math.PI * 2);
+            ctx.ellipse(n.x + 1, n.y + n.r * 1.7 + 2, n.r * 0.5, n.r * 0.12, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.fillStyle = n.color;
-            ctx.beginPath();
-            ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#18181b';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            if (n.type === 'backpack') {
-                ctx.fillStyle = '#065f46';
-                ctx.fillRect(n.x - 8, n.y + 4, 16, 10);
-            } else if (n.type === 'auntie') {
-                ctx.fillStyle = '#f3e8ff';
-                ctx.font = 'bold 10px sans-serif';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('車', n.x, n.y);
-            } else if (n.type === 'phone') {
-                ctx.font = '11px sans-serif';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('📱', n.x, n.y);
-            } else if (n.type === 'uncle') {
-                ctx.font = '11px sans-serif';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('📢', n.x, n.y);
-            }
+            drawNPCStickFigure(n, armSwing, legSwing, facingRight);
         });
     }
 
-    function drawPlayer() {
-        if (player.holdingPole) {
-            ctx.strokeStyle = '#facc15';
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            ctx.arc(player.x, player.y, player.r + 7, 0, Math.PI * 2);
-            ctx.stroke();
+    function drawNPCStickFigure(n, armSwing, legSwing, facingRight) {
+        const r = n.r;
+        const headR = r * 0.55;
+        const bodyLen = r * 1.0;
+        const armLen = r * 0.65;
+        const legLen = r * 0.8;
+        const dir = facingRight ? 1 : -1;
+
+        let bodyColor = n.color;
+        let outlineColor = '#18181b';
+        let lineW = 2.5;
+        let headStyle = 'fill';
+
+        switch (n.type) {
+            case 'backpack':
+                bodyColor = '#10b981'; outlineColor = '#065f46'; lineW = 3; break;
+            case 'auntie':
+                bodyColor = '#a855f7'; outlineColor = '#7e22ce'; lineW = 2.5; break;
+            case 'phone':
+                bodyColor = '#ec4899'; outlineColor = '#be185d'; lineW = 2.5; break;
+            case 'uncle':
+                bodyColor = '#ef4444'; outlineColor = '#991b1b'; lineW = 3; headStyle = 'both'; break;
+            default:
+                bodyColor = '#94a3b8'; outlineColor = '#334155'; lineW = 2.5;
         }
-        if (player.dashTime > 0) {
-            ctx.fillStyle = 'rgba(253, 224, 71, 0.45)';
+
+        ctx.strokeStyle = bodyColor;
+        ctx.fillStyle = bodyColor;
+        ctx.lineWidth = lineW;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const headY = n.y - r * 0.15;
+        const headRadius = n.type === 'uncle' ? headR * 1.15 : headR;
+
+        if (headStyle === 'stroke' || headStyle === 'both') {
+            ctx.beginPath(); ctx.arc(n.x, headY, headRadius, 0, Math.PI * 2); ctx.stroke();
+        }
+        if (headStyle === 'fill' || headStyle === 'both') {
+            ctx.beginPath(); ctx.arc(n.x, headY, headRadius, 0, Math.PI * 2); ctx.fill();
+        }
+
+        ctx.fillStyle = '#18181b';
+        if (n.type === 'phone') {
             ctx.beginPath();
-            ctx.arc(player.x - player.dashDirX * 14, player.y - player.dashDirY * 14, player.r + 2, 0, Math.PI * 2);
+            ctx.arc(n.x - dir * 1.5, headY + 1.5, 1.2, 0, Math.PI * 2);
+            ctx.arc(n.x + dir * 1, headY + 1.5, 1.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#18181b';
+            const phoneX = n.x + dir * (armLen * 0.3);
+            const phoneY = headY + headRadius + bodyLen * 0.3;
+            ctx.fillRect(phoneX - 5, phoneY - 3, 10, 6);
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(phoneX - 4, phoneY - 2, 8, 4);
+        } else if (n.type === 'uncle') {
+            ctx.beginPath();
+            ctx.arc(n.x - dir * 3, headY - 1, 2, 0, Math.PI * 2);
+            ctx.arc(n.x + dir * 1.5, headY - 1, 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath(); ctx.arc(n.x, headY + 3, 3, 0, Math.PI); ctx.stroke();
+        } else if (n.type === 'auntie') {
+            ctx.strokeStyle = '#18181b'; ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(n.x - dir * 2.5, headY - 0.5, 2.5, 0, Math.PI * 2);
+            ctx.arc(n.x + dir * 1, headY - 0.5, 2.5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.lineWidth = lineW;
+        } else if (n.type === 'backpack') {
+            ctx.beginPath();
+            ctx.arc(n.x - dir * 2.5, headY - 0.5, 1.5, 0, Math.PI * 2);
+            ctx.arc(n.x + dir * 1, headY - 0.5, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+        } else {
+            ctx.beginPath();
+            ctx.arc(n.x - dir * 2, headY - 0.5, 1.3, 0, Math.PI * 2);
+            ctx.arc(n.x + dir * 1.2, headY - 0.5, 1.3, 0, Math.PI * 2);
             ctx.fill();
         }
-        ctx.fillStyle = 'rgba(0,0,0,0.3)';
-        ctx.beginPath();
-        ctx.arc(player.x + 2, player.y + 3, player.r, 0, Math.PI * 2);
-        ctx.fill();
 
-        ctx.fillStyle = '#38bdf8';
+        const bodyTopY = headY + headRadius;
+        const bodyBottomY = bodyTopY + bodyLen;
+        ctx.strokeStyle = bodyColor; ctx.lineWidth = lineW;
+        ctx.beginPath(); ctx.moveTo(n.x, bodyTopY); ctx.lineTo(n.x, bodyBottomY); ctx.stroke();
+
+        const shoulderY = bodyTopY + bodyLen * 0.18;
         ctx.beginPath();
-        ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 3;
+        ctx.moveTo(n.x, shoulderY);
+        ctx.lineTo(n.x + Math.cos(armSwing) * armLen * dir, shoulderY + Math.sin(armSwing) * armLen);
+        ctx.moveTo(n.x, shoulderY);
+        ctx.lineTo(n.x - Math.cos(armSwing) * armLen * dir, shoulderY - Math.sin(armSwing) * armLen);
         ctx.stroke();
 
-        ctx.fillStyle = '#0c4a6e';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('我', player.x, player.y + 0.5);
+        const hipY = bodyBottomY;
+        ctx.beginPath();
+        ctx.moveTo(n.x, hipY);
+        ctx.lineTo(n.x + Math.sin(legSwing) * legLen * 0.45 * dir, hipY + Math.cos(legSwing) * legLen);
+        ctx.moveTo(n.x, hipY);
+        ctx.lineTo(n.x - Math.sin(legSwing) * legLen * 0.45 * dir, hipY + Math.cos(-legSwing) * legLen);
+        ctx.stroke();
+
+        drawNPCAccessories(n, bodyTopY, bodyBottomY, shoulderY, hipY, dir, facingRight, armSwing, legSwing, lineW);
+    }
+
+    function drawNPCAccessories(n, bodyTopY, bodyBottomY, shoulderY, hipY, dir, facingRight, armSwing, legSwing, lineW) {
+        ctx.lineWidth = lineW;
+        ctx.lineCap = 'round';
+
+        switch (n.type) {
+            case 'backpack':
+                ctx.fillStyle = '#065f46';
+                ctx.strokeStyle = '#043d2a';
+                ctx.lineWidth = 1.5;
+                const bpX = n.x - dir * (n.r * 0.45);
+                const bpY = bodyTopY + (bodyBottomY - bodyTopY) * 0.35;
+                ctx.fillRect(bpX - 6, bpY - 2, 12, 16);
+                ctx.strokeRect(bpX - 6, bpY - 2, 12, 16);
+                ctx.strokeStyle = '#065f46';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(n.x - dir * 2, shoulderY + 4);
+                ctx.lineTo(bpX - 4, bpY + 2);
+                ctx.moveTo(n.x - dir * 2, shoulderY + 12);
+                ctx.lineTo(bpX - 4, bpY + 12);
+                ctx.stroke();
+                break;
+
+            case 'auntie':
+                ctx.fillStyle = '#f3e8ff';
+                ctx.strokeStyle = '#a855f7';
+                ctx.lineWidth = 1.5;
+                const cartX = n.x + dir * (n.r * 0.7);
+                const cartY = hipY - 8;
+                ctx.fillRect(cartX - 8, cartY - 6, 16, 14);
+                ctx.strokeRect(cartX - 8, cartY - 6, 16, 14);
+                ctx.fillStyle = '#7e22ce';
+                ctx.beginPath();
+                ctx.arc(cartX - 5, cartY + 8, 2.5, 0, Math.PI * 2);
+                ctx.arc(cartX + 5, cartY + 8, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#7e22ce';
+                ctx.font = 'bold 9px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('車', cartX, cartY + 1);
+                break;
+
+            case 'phone':
+                ctx.strokeStyle = n.color;
+                ctx.lineWidth = 2;
+                const handX = n.x + dir * Math.cos(armSwing) * n.r * 0.5;
+                const handY = shoulderY + Math.sin(armSwing) * n.r * 0.5;
+                ctx.beginPath();
+                ctx.arc(handX, handY, 3, 0, Math.PI * 2);
+                ctx.stroke();
+                break;
+
+            case 'uncle':
+                ctx.fillStyle = '#ef4444';
+                ctx.strokeStyle = '#991b1b';
+                ctx.lineWidth = 1.5;
+                const speakerX = n.x + dir * Math.cos(armSwing) * n.r * 0.7;
+                const speakerY = shoulderY + Math.sin(armSwing) * n.r * 0.7;
+                ctx.fillRect(speakerX - dir * 6, speakerY - 8, 12, 10);
+                ctx.strokeRect(speakerX - dir * 6, speakerY - 8, 12, 10);
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.7)';
+                ctx.lineWidth = 1.5;
+                for (let i = 0; i < 3; i++) {
+                    ctx.beginPath();
+                    ctx.arc(speakerX, speakerY, 10 + i * 6 + (performance.now() * 0.01 % 18), -0.5, 0.5);
+                    ctx.stroke();
+                }
+                break;
+
+            default:
+                if (n.hasBag === undefined) n.hasBag = Math.random() < 0.3;
+                if (n.hasBag) {
+                    ctx.fillStyle = '#78716c';
+                    ctx.strokeStyle = '#57534e';
+                    ctx.lineWidth = 1.5;
+                    const bagX = n.x + dir * Math.cos(armSwing) * n.r * 0.5;
+                    const bagY = shoulderY + Math.sin(armSwing) * n.r * 0.5 + 6;
+                    ctx.fillRect(bagX - 5, bagY - 4, 10, 10);
+                    ctx.strokeRect(bagX - 5, bagY - 4, 10, 10);
+                    ctx.strokeStyle = '#57534e';
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(bagX, bagY - 4);
+                    ctx.quadraticCurveTo(bagX, bagY - 10, n.x + dir * 2, shoulderY + 6);
+                    ctx.stroke();
+                }
+        }
+    }
+
+    function drawPlayer() {
+        const px = player.x;
+        const py = player.y;
+        const r = player.r; // 15
+        const facingRight = player.facingX >= 0;
+        const isMoving = Math.abs(player.vx) > 5 || Math.abs(player.vy) > 5;
+        const dashActive = player.dashTime > 0;
+        const time = performance.now() * 0.008;
+
+        // 計算肢體擺動角度（行走動畫）
+        const swing = isMoving ? Math.sin(time * 4) * 0.6 : 0;
+        const legSwing = isMoving ? Math.sin(time * 4) * 0.5 : 0;
+
+        // 陰影
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath();
+        ctx.ellipse(px + 2, py + r * 1.8 + 3, r * 0.6, r * 0.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 衝刺殘影
+        if (dashActive) {
+            ctx.strokeStyle = 'rgba(253, 224, 71, 0.6)';
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            for (let i = 1; i <= 3; i++) {
+                const tx = px - player.dashDirX * i * 10;
+                const ty = py - player.dashDirY * i * 10;
+                ctx.globalAlpha = 0.3 - i * 0.08;
+                drawStickFigure(tx, ty, facingRight, swing, legSwing, true);
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        // 握扶手柱發光效果
+        if (player.holdingPole) {
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 2.5;
+            ctx.shadowColor = '#facc15';
+            ctx.shadowBlur = 12;
+            drawStickFigure(px, py, facingRight, swing, legSwing, false, true);
+            ctx.shadowBlur = 0;
+        } else {
+            drawStickFigure(px, py, facingRight, swing, legSwing, false);
+        }
+    }
+
+    function drawStickFigure(cx, cy, facingRight, armSwing, legSwing, isGhost = false, glowing = false) {
+        const r = player.r; // 15
+        const headR = r * 0.55;
+        const bodyLen = r * 1.1;
+        const armLen = r * 0.7;
+        const legLen = r * 0.85;
+        const dir = facingRight ? 1 : -1;
+
+        const bodyColor = isGhost ? 'rgba(253, 224, 71, 0.7)' : '#38bdf8';
+        const outlineColor = isGhost ? 'rgba(255,255,255,0.5)' : '#ffffff';
+        const lineW = isGhost ? 2 : (glowing ? 4 : 3);
+
+        ctx.strokeStyle = bodyColor;
+        ctx.fillStyle = bodyColor;
+        ctx.lineWidth = lineW;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // 頭
+        ctx.beginPath();
+        ctx.arc(cx, cy - r * 0.2, headR, 0, Math.PI * 2);
+        if (isGhost) ctx.stroke(); else ctx.fill();
+
+        // 頭部輪廓/高光
+        if (!isGhost) {
+            ctx.strokeStyle = outlineColor;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(cx, cy - r * 0.2, headR, 0, Math.PI * 2);
+            ctx.stroke();
+            // 簡單臉部（眼睛）
+            ctx.fillStyle = '#0c4a6e';
+            ctx.beginPath();
+            ctx.arc(cx - dir * 2.5, cy - r * 0.25, 1.8, 0, Math.PI * 2);
+            ctx.arc(cx + dir * 1, cy - r * 0.25, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 身體
+        const bodyTopY = cy + headR;
+        const bodyBottomY = bodyTopY + bodyLen;
+        ctx.strokeStyle = bodyColor;
+        ctx.lineWidth = lineW;
+        ctx.beginPath();
+        ctx.moveTo(cx, bodyTopY);
+        ctx.lineTo(cx, bodyBottomY);
+        ctx.stroke();
+
+        // 手臂
+        const shoulderY = bodyTopY + bodyLen * 0.2;
+        const armAngle = armSwing * dir * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(cx, shoulderY);
+        ctx.lineTo(cx + Math.cos(armAngle) * armLen * dir, shoulderY + Math.sin(armAngle) * armLen);
+        ctx.moveTo(cx, shoulderY);
+        ctx.lineTo(cx - Math.cos(armAngle) * armLen * dir, shoulderY - Math.sin(armAngle) * armLen);
+        ctx.stroke();
+
+        // 腿
+        const hipY = bodyBottomY;
+        const legAngle = legSwing;
+        ctx.beginPath();
+        ctx.moveTo(cx, hipY);
+        ctx.lineTo(cx + Math.sin(legAngle) * legLen * 0.5 * dir, hipY + Math.cos(legAngle) * legLen);
+        ctx.moveTo(cx, hipY);
+        ctx.lineTo(cx - Math.sin(legAngle) * legLen * 0.5 * dir, hipY + Math.cos(-legAngle) * legLen);
+        ctx.stroke();
+
+        // 衝刺時的速度線
+        if (isGhost) {
+            ctx.strokeStyle = 'rgba(253, 224, 71, 0.5)';
+            ctx.lineWidth = 1.5;
+            for (let i = 0; i < 3; i++) {
+                const offset = (i - 1) * 4;
+                ctx.beginPath();
+                ctx.moveTo(cx - dir * (headR + 4 + i * 6), cy - r * 0.2 + offset);
+                ctx.lineTo(cx - dir * (headR + 14 + i * 6), cy - r * 0.2 + offset);
+                ctx.stroke();
+            }
+        }
     }
 
     function drawCallouts() {
